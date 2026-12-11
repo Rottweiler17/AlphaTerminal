@@ -60,6 +60,9 @@ def main() -> int:
             feats, path, CostModel.for_instrument(spec), TIMEFRAME_MINUTES[Timeframe(tf)]
         )
         cols = meta_feature_columns(ds, model_feature_columns(feats))
+        cache = settings.models_root / "datasets"
+        cache.mkdir(parents=True, exist_ok=True)
+        ds.write_parquet(cache / f"{symbol}_{tf}.parquet")
         print(
             f"\n=== {job}: {ds.height:,} candidates, {len(cols)} features, "
             f"base win {ds['y'].mean():.1%}, base E {ds['r_net'].mean():+.3f}R"

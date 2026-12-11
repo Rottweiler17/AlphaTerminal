@@ -353,3 +353,15 @@ Pipeline (`backend/app/ml/`, run `scripts/run_meta_labeling.py`):
 **Promotion gate** (stored in each model's `meta.json`): validated only if DSR ≥ 0.95, AUC ≥ 0.55 and sequential OOS expectancy > 0. Every model is currently **RESEARCH ONLY**. Phase 4 must not show an approval grade from an unvalidated model.
 
 Research directions with a genuine prior (not yet tried, to avoid data-mining): structural stops on H1/H4 so friction is a smaller share of risk; limit entries at FVG/OB levels instead of market orders; volatility forecasting (well documented, predictable) for sizing and stop placement rather than direction; regime-conditional strategy selection. Every new variant counts toward the DSR trial total.
+
+### Phase 4 status (2026-12-11): built
+
+`POST /api/v1/pretrade/evaluate` (`backend/app/pretrade/`), live or historical replay (`at_utc`), optional manual `trade`:
+1. **Hard checklist:** data integrity (no gap in 48 bars), feed freshness (live), spread / ATR, extreme volatility, daily loss limit. News blackout is reported as **SKIP** until a calendar is connected. Any FAIL → **BLOCKED**.
+2. **Candidate:** the manual trade, or the zoo setup that fires on the bar.
+3. **Counterfactual LONG / SHORT / WAIT:** each side is scored by empirical analogs, plus transparent support/conflict reasons and a structural invalidation level.
+4. **Empirical analogs ("Model 4"):** the 100 nearest historical candidates (same side and setup, kNN on 14 standardised features), restricted to trades that **exited before the bar**, so replay is causal.
+5. **Monte Carlo:** 5,000-path bootstrap of the analogs' cost-inclusive R outcomes: P(win), EV, quantiles, MAE p95, breakeven win rate, 100-trade risk of a 20% drawdown.
+6. **Model votes:** analogs plus the LightGBM meta model, labelled with its promotion status. A note warns that its replay vote is in-sample.
+7. **Sizing:** quarter-Kelly capped at max risk %, converted to units and lots; negative Kelly gives zero size.
+8. **Grade and verdict:** BLOCKED / WAIT / RESEARCH_ONLY / APPROVED. APPROVED requires a model that passed the promotion gate, so no market can be approved today.
