@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     data_root: Path = Path("D:/Trading/AlphaTerminal/data")
     parquet_root: Path = Path("D:/Trading/AlphaTerminal/data/parquet")
     models_root: Path = Path("D:/Trading/AlphaTerminal/data/models")
+    features_root: Path = Path("D:/Trading/AlphaTerminal/data/features")
 
     # Note: the file named "..._2018_2025.csv" actually covers 2018-01 to 2020-12-16.
     tickstory_xauusd_part1: Path = Path(

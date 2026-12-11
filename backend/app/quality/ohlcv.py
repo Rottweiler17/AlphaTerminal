@@ -31,7 +31,7 @@ def _min_gap_bars(timeframe: Timeframe) -> int:
     return 5 if timeframe == Timeframe.M1 else 1
 
 
-def _missing_before_each_row(
+def missing_bars_before_each_row(
     ts: pl.Series, timeframe: Timeframe, calendar: SessionCalendar
 ) -> np.ndarray:
     """Expected-but-absent bars between each row and the previous one."""
@@ -174,7 +174,7 @@ def validate_ohlcv(
     tf = Timeframe(timeframe)
     cal = calendar or SessionCalendar()
     ts = df["timestamp_utc"]
-    missing = _missing_before_each_row(ts, tf, cal)
+    missing = missing_bars_before_each_row(ts, tf, cal)
     min_bars = _min_gap_bars(tf)
     gap_idx = np.nonzero(missing >= min_bars)[0]
     interval = timedelta(minutes=TIMEFRAME_MINUTES[tf])

@@ -299,3 +299,20 @@ The Phase 0 review found that several plan features have no adequate data source
 | NSE indices, `DXY`, `VIX`, `US10Y` | yfinance (15m/1h/1d) | intraday: rolling 60d/730d, accumulating | |
 
 MT5 exports are UTC (verified against Tickstory). Their `<SPREAD>` column is stored as `spread` in price units, but 0 means "not recorded" and coverage is patchy by year, so it can calibrate a cost model but cannot replace one.
+
+### Phase 1 status (2026-12-11): built
+
+Feature set `fs1.0` (`backend/app/features/`), stored at `data/features/symbol=/timeframe=/` with a manifest:
+
+| Engine | Features |
+| :--- | :--- |
+| `regime` | Wilder ATR, ATR % and z-score, Garman-Klass vol, Kaufman efficiency ratio, rolling variance-ratio Hurst |
+| `structure` | Confirmed swings (n=3, placed at the confirmation bar), BOS / CHoCH, trend state, premium/discount, distance to swings |
+| `fvg` | New bull/bear FVGs (≥0.1 ATR), causal mitigation, distance to nearest unmitigated zone, in-zone flags |
+| `liquidity` | Asia/London/NY AM ranges (NY) or 15-min opening range (NSE), published only after each session ends; PDH/PDL; sweeps |
+| `auction` | Session VWAP with σ-bands, VWAP z-score; previous-day volume profile POC/VAH/VAL (tick volume for MT5 CFDs) |
+| `cross_asset` | Rolling return correlation and SMT divergence (XAUUSD↔EURUSD, EURUSD↔GBPUSD) |
+| HTF context | H1/H4 trend, premium/discount, Hurst, ER and D1 ATR/Hurst, joined from **completed** HTF bars only |
+| `data_ok` | False within 48 bars after an unexpected data gap |
+
+Zero lookahead is verified by prefix-invariance tests: features computed on truncated history match the full-history values exactly.
