@@ -1,21 +1,29 @@
 from __future__ import annotations
 
+import logging
 import shutil
 import uuid
 from pathlib import Path
 
 import polars as pl
 
+from backend.app.domain.instruments import get_instrument
 from backend.app.domain.market_data import DataQualitySummary, Timeframe
+from backend.app.domain.sessions import OHLCV_COLUMNS, SessionCalendar, resample_ohlcv
+from backend.app.quality.ohlcv import validate_ohlcv
 
-TIMEFRAME_POLARS_RULE: dict[Timeframe, str] = {
-    Timeframe.M1: "1m",
-    Timeframe.M5: "5m",
-    Timeframe.M15: "15m",
-    Timeframe.H1: "1h",
-    Timeframe.H4: "4h",
-    Timeframe.D1: "1d",
-}
+logger = logging.getLogger(__name__)
+
+QA_MANIFEST = "_qa.json"
+
+
+class ProvenanceError(ValueError):
+    """Raised when a write would mix data from different sources in one dataset."""
+
+
+def calendar_for(symbol: str) -> SessionCalendar | None:
+    spec = get_instrument(symbol)
+    return spec.calendar if spec else None
 
 
 class ParquetMarketStore:
@@ -28,75 +36,94 @@ class ParquetMarketStore:
     def partition_dir(self, symbol: str, timeframe: str) -> Path:
         return self.root / f"symbol={symbol.upper()}" / f"timeframe={timeframe}"
 
-    def validate_ohlcv(self, df: pl.DataFrame, symbol: str, timeframe: str) -> DataQualitySummary:
-        total = df.height
-        if total == 0:
-            return DataQualitySummary(
-                symbol=symbol,
-                timeframe=timeframe,
-                total_rows=0,
-                duplicate_timestamps=0,
-                non_monotonic_count=0,
-                invalid_ohlc_count=0,
-                zero_or_neg_volume_count=0,
-                passed=False,
-                warnings=["Dataset is empty"],
+    def _files(self, symbol: str, timeframe: str) -> list[Path]:
+        base = self.partition_dir(symbol, timeframe)
+        return sorted(base.rglob("*.parquet")) if base.exists() else []
+
+    def read_partition(self, symbol: str, timeframe: str) -> pl.DataFrame | None:
+        files = self._files(symbol, timeframe)
+        if not files:
+            return None
+        return (
+            pl.read_parquet([str(f) for f in files], hive_partitioning=False)
+            .select(OHLCV_COLUMNS)
+            .sort("timestamp_utc")
+        )
+
+    def existing_sources(self, symbol: str, timeframe: str) -> set[str]:
+        files = self._files(symbol, timeframe)
+        if not files:
+            return set()
+        return set(
+            pl.scan_parquet([str(f) for f in files], hive_partitioning=False)
+            .select(pl.col("source").unique())
+            .collect()["source"]
+            .to_list()
+        )
+
+    def check_provenance(self, symbol: str, timeframe: str, incoming: set[str]) -> None:
+        foreign = self.existing_sources(symbol, timeframe) - incoming
+        if foreign:
+            raise ProvenanceError(
+                f"{symbol.upper()}/{timeframe} holds data from {sorted(foreign)}; refusing to "
+                f"mix with {sorted(incoming)}. Remove the dataset explicitly to switch source."
             )
 
-        dup_count = total - df.select("timestamp_utc").n_unique()
-        ts_diffs = df.select(pl.col("timestamp_utc").diff().cast(pl.Int64).alias("d"))["d"]
-        non_monotonic = int((ts_diffs.drop_nulls() <= 0).sum())
-        invalid_ohlc = int(
-            df.filter(
-                (pl.col("high") < pl.col("low"))
-                | (pl.col("high") < pl.col("open"))
-                | (pl.col("high") < pl.col("close"))
-                | (pl.col("low") > pl.col("open"))
-                | (pl.col("low") > pl.col("close"))
-                | (pl.col("open") <= 0)
-                | (pl.col("close") <= 0)
+    def merge_with_existing(self, df: pl.DataFrame, symbol: str, timeframe: str) -> pl.DataFrame:
+        """Upsert ``df`` into the stored history (incoming rows win on timestamp overlap)."""
+        incoming = df.select(OHLCV_COLUMNS)
+        self.check_provenance(symbol, timeframe, set(incoming["source"].unique().to_list()))
+        existing = self.read_partition(symbol, timeframe)
+        if existing is None:
+            return incoming.sort("timestamp_utc")
+
+        overlap = existing.join(incoming, on="timestamp_utc", how="inner", suffix="_new")
+        if overlap.height:
+            changed = overlap.filter(
+                (pl.col("close") - pl.col("close_new")).abs() > 1e-9 * pl.col("close").abs()
             ).height
-        )
-        non_pos_vol = int(df.filter(pl.col("volume") < 0).height)
-
-        warnings: list[str] = []
-        if dup_count > 0:
-            warnings.append(f"{dup_count} duplicate timestamps detected")
-        if non_monotonic > 0:
-            warnings.append(f"{non_monotonic} non-monotonic timestamp steps")
-        if invalid_ohlc > 0:
-            warnings.append(f"{invalid_ohlc} invalid OHLC bars")
-        if non_pos_vol > 0:
-            warnings.append(f"{non_pos_vol} negative volume rows")
-
-        passed = (
-            dup_count == 0
-            and non_monotonic == 0
-            and invalid_ohlc == 0
-            and non_pos_vol == 0
-        )
-        return DataQualitySummary(
-            symbol=symbol,
-            timeframe=timeframe,
-            total_rows=total,
-            duplicate_timestamps=dup_count,
-            non_monotonic_count=non_monotonic,
-            invalid_ohlc_count=invalid_ohlc,
-            zero_or_neg_volume_count=non_pos_vol,
-            passed=passed,
-            warnings=warnings,
+            if changed:
+                logger.warning(
+                    "%s/%s: %d of %d overlapping bars revised by source",
+                    symbol,
+                    timeframe,
+                    changed,
+                    overlap.height,
+                )
+        return (
+            pl.concat([existing, incoming], how="vertical_relaxed")
+            .unique(subset=["timestamp_utc"], keep="last")
+            .sort("timestamp_utc")
         )
 
-    def write_partitioned(self, df: pl.DataFrame, symbol: str, timeframe: str) -> list[Path]:
-        """Atomically write yearly Parquet files for (symbol, timeframe)."""
+    def validate_ohlcv(
+        self, df: pl.DataFrame, symbol: str, timeframe: str, dropped_rows: int = 0
+    ) -> DataQualitySummary:
+        return validate_ohlcv(
+            df, symbol, timeframe, calendar=calendar_for(symbol), dropped_rows=dropped_rows
+        )
+
+    def write_partitioned(
+        self,
+        df: pl.DataFrame,
+        symbol: str,
+        timeframe: str,
+        qa: DataQualitySummary | None = None,
+    ) -> list[Path]:
+        """Replace (symbol, timeframe) with yearly Parquet files via a staged directory swap."""
         if df.is_empty():
             return []
 
-        ordered = df.sort("timestamp_utc").unique(subset=["timestamp_utc"], keep="last")
-        ordered = ordered.with_columns(pl.col("timestamp_utc").dt.year().alias("year"))
+        ordered = (
+            df.unique(subset=["timestamp_utc"], keep="last")
+            .sort("timestamp_utc")
+            .with_columns(pl.col("timestamp_utc").dt.year().alias("year"))
+        )
 
         target_base = self.partition_dir(symbol, timeframe)
-        staging_base = self.root / f".staging_{symbol}_{timeframe}_{uuid.uuid4().hex[:8]}"
+        token = uuid.uuid4().hex[:8]
+        staging_base = self.root / f".staging_{symbol}_{timeframe}_{token}"
+        backup_base = self.root / f".backup_{symbol}_{timeframe}_{token}"
         staging_base.mkdir(parents=True, exist_ok=True)
         written: list[Path] = []
 
@@ -104,52 +131,39 @@ class ParquetMarketStore:
             for (year,), part in ordered.partition_by("year", as_dict=True).items():
                 year_dir = staging_base / f"year={year}"
                 year_dir.mkdir(parents=True, exist_ok=True)
-                out_file = year_dir / "data.parquet"
-                part.drop("year").write_parquet(out_file, compression="zstd")
+                part.drop("year").write_parquet(year_dir / "data.parquet", compression="zstd")
                 written.append(target_base / f"year={year}" / "data.parquet")
-
-            if target_base.exists():
-                shutil.rmtree(target_base)
-            target_base.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(staging_base), str(target_base))
-            return written
+            if qa is not None:
+                (staging_base / QA_MANIFEST).write_text(qa.model_dump_json(indent=2), "utf-8")
         except Exception:
-            if staging_base.exists():
-                shutil.rmtree(staging_base, ignore_errors=True)
+            shutil.rmtree(staging_base, ignore_errors=True)
             raise
 
-    @staticmethod
-    def resample_ohlcv(df_1m: pl.DataFrame, timeframe: Timeframe) -> pl.DataFrame:
-        if timeframe == Timeframe.M1:
-            return df_1m.sort("timestamp_utc")
+        target_base.parent.mkdir(parents=True, exist_ok=True)
+        had_previous = target_base.exists()
+        if had_previous:
+            target_base.rename(backup_base)
+        try:
+            staging_base.rename(target_base)
+        except Exception:
+            if had_previous:
+                backup_base.rename(target_base)
+            shutil.rmtree(staging_base, ignore_errors=True)
+            raise
+        if had_previous:
+            shutil.rmtree(backup_base, ignore_errors=True)
+        return written
 
-        rule = TIMEFRAME_POLARS_RULE[timeframe]
-        return (
-            df_1m.sort("timestamp_utc")
-            .group_by_dynamic("timestamp_utc", every=rule, closed="left", label="left")
-            .agg(
-                [
-                    pl.col("symbol").first(),
-                    pl.lit(timeframe.value).alias("timeframe"),
-                    pl.col("open").first(),
-                    pl.col("high").max(),
-                    pl.col("low").min(),
-                    pl.col("close").last(),
-                    pl.col("volume").sum(),
-                    pl.col("source").first(),
-                ]
-            )
-            .select(
-                [
-                    "symbol",
-                    "timeframe",
-                    "timestamp_utc",
-                    "open",
-                    "high",
-                    "low",
-                    "close",
-                    "volume",
-                    "source",
-                ]
-            )
-        )
+    def read_qa_manifest(self, symbol: str, timeframe: str) -> DataQualitySummary | None:
+        path = self.partition_dir(symbol, timeframe) / QA_MANIFEST
+        if not path.exists():
+            return None
+        return DataQualitySummary.model_validate_json(path.read_text("utf-8"))
+
+    @staticmethod
+    def resample_ohlcv(
+        df_1m: pl.DataFrame,
+        timeframe: Timeframe,
+        calendar: SessionCalendar | None = None,
+    ) -> pl.DataFrame:
+        return resample_ohlcv(df_1m, timeframe, calendar)

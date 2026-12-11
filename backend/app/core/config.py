@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     app_env: str = "development"
     log_level: str = "INFO"
     execution_mode: Literal["PAPER_ONLY", "ARMED_MT5", "ARMED_BROKER"] = "PAPER_ONLY"
+    cors_origins: list[str] = ["http://localhost:3010", "http://127.0.0.1:3010"]
 
     postgres_user: str = "alphaterminal"
     postgres_password: str = "alphaterminal_dev"

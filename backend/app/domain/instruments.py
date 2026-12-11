@@ -4,6 +4,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
+from backend.app.domain.sessions import SessionCalendar, overnight_week, weekday_session
+
 
 class MarketRegion(StrEnum):
     GLOBAL_CFD_FUTURES = "GLOBAL_CFD_FUTURES"
@@ -37,7 +39,30 @@ class InstrumentSpec(BaseModel):
     typical_spread_ticks: float = 1.0
     commission_per_lot: float = 0.0
     tags: list[str] = Field(default_factory=list)
+    calendar: SessionCalendar = Field(default_factory=SessionCalendar)
 
+
+# 18:00-17:00 New York, Sunday open to Friday close; trading day and H4 grid end at 17:00 NY.
+_NY_OVERNIGHT = SessionCalendar(
+    timezone="America/New_York",
+    trading_day_end_local="17:00",
+    bar_anchor_local="17:00",
+    windows=overnight_week("18:00", "17:00"),
+)
+# NSE cash/F&O session 09:15-15:30 IST; bars anchored at the 09:15 open.
+_NSE = SessionCalendar(
+    timezone="Asia/Kolkata",
+    trading_day_end_local="16:00",
+    bar_anchor_local="09:15",
+    windows=weekday_session("09:15", "15:30"),
+)
+# Cboe VIX index dissemination incl. global trading hours, Monday-Friday.
+_VIX = SessionCalendar(
+    timezone="America/New_York",
+    trading_day_end_local="17:00",
+    bar_anchor_local="00:00",
+    windows=weekday_session("03:15", "16:15"),
+)
 
 V1_INSTRUMENTS: dict[str, InstrumentSpec] = {
     "XAUUSD": InstrumentSpec(
@@ -57,6 +82,7 @@ V1_INSTRUMENTS: dict[str, InstrumentSpec] = {
         typical_spread_ticks=18.0,
         commission_per_lot=7.0,
         tags=["primary", "forex", "metals", "tickstory_2018_2025"],
+        calendar=_NY_OVERNIGHT,
     ),
     "NAS100": InstrumentSpec(
         symbol="NAS100",
@@ -75,6 +101,7 @@ V1_INSTRUMENTS: dict[str, InstrumentSpec] = {
         typical_spread_ticks=4.0,
         commission_per_lot=4.5,
         tags=["primary", "us_index", "ny_open"],
+        calendar=_NY_OVERNIGHT,
     ),
     "NIFTY": InstrumentSpec(
         symbol="NIFTY",
@@ -93,6 +120,7 @@ V1_INSTRUMENTS: dict[str, InstrumentSpec] = {
         typical_spread_ticks=2.0,
         commission_per_lot=40.0,
         tags=["primary", "india", "fno", "options"],
+        calendar=_NSE,
     ),
     "BANKNIFTY": InstrumentSpec(
         symbol="BANKNIFTY",
@@ -111,6 +139,7 @@ V1_INSTRUMENTS: dict[str, InstrumentSpec] = {
         typical_spread_ticks=3.0,
         commission_per_lot=40.0,
         tags=["primary", "india", "fno", "options"],
+        calendar=_NSE,
     ),
     "FINNIFTY": InstrumentSpec(
         symbol="FINNIFTY",
@@ -129,6 +158,7 @@ V1_INSTRUMENTS: dict[str, InstrumentSpec] = {
         typical_spread_ticks=3.0,
         commission_per_lot=40.0,
         tags=["primary", "india", "fno", "options"],
+        calendar=_NSE,
     ),
     "DXY": InstrumentSpec(
         symbol="DXY",
@@ -144,6 +174,7 @@ V1_INSTRUMENTS: dict[str, InstrumentSpec] = {
         trading_hours_utc="00:00-23:59",
         yfinance_symbol="DX-Y.NYB",
         tags=["macro", "context", "xau_driver"],
+        calendar=_NY_OVERNIGHT,
     ),
     "VIX": InstrumentSpec(
         symbol="VIX",
@@ -159,6 +190,7 @@ V1_INSTRUMENTS: dict[str, InstrumentSpec] = {
         trading_hours_utc="00:00-23:59",
         yfinance_symbol="^VIX",
         tags=["macro", "volatility", "nq_driver"],
+        calendar=_VIX,
     ),
 }
 

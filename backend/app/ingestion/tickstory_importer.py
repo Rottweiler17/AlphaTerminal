@@ -5,7 +5,7 @@ from pathlib import Path
 import polars as pl
 
 from backend.app.domain.market_data import DataQualitySummary, Timeframe
-from backend.app.storage.parquet_store import ParquetMarketStore
+from backend.app.storage.parquet_store import ParquetMarketStore, calendar_for
 
 
 def load_tickstory_csv(csv_path: Path, symbol: str = "XAUUSD") -> pl.DataFrame:
@@ -83,13 +83,18 @@ def ingest_tickstory_xauusd(
         Timeframe.D1,
     ]
     reports: dict[str, DataQualitySummary] = {}
+    calendar = calendar_for(symbol)
+
+    # Full rebuild: only allowed over data that came from Tickstory itself.
+    for tf in target_tfs:
+        store.check_provenance(symbol, tf.value, {"tickstory_csv"})
 
     for tf in target_tfs:
-        tf_df = combined if tf == Timeframe.M1 else store.resample_ohlcv(combined, tf)
+        tf_df = combined if tf == Timeframe.M1 else store.resample_ohlcv(combined, tf, calendar)
         qa = store.validate_ohlcv(tf_df, symbol=symbol, timeframe=tf.value)
         if not qa.passed:
             raise ValueError(f"Data QA failed for {symbol} {tf.value}: {qa.warnings}")
-        store.write_partitioned(tf_df, symbol=symbol, timeframe=tf.value)
+        store.write_partitioned(tf_df, symbol=symbol, timeframe=tf.value, qa=qa)
         reports[tf.value] = qa
 
     return reports

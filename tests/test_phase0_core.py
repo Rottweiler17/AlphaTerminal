@@ -36,7 +36,8 @@ def test_tickstory_ingest_resample_and_duckdb_roundtrip(tmp_path: Path) -> None:
         "Date,Timestamp,Open,High,Low,Close,Volume\n"
         "20240102,00:01:00,2060.5,2062.0,2060.0,2061.5,12.0\n"
         "20240102,00:02:00,2061.5,2063.0,2061.0,2062.5,15.0\n"
-        "20240102,00:05:00,2062.5,2064.0,2062.0,2063.5,20.0\n",
+        "20240102,00:05:00,2062.5,2064.0,2062.0,2063.5,20.0\n"
+        "20240102,00:09:00,2063.5,2064.5,2063.0,2064.0,5.0\n",
         encoding="utf-8",
     )
 
@@ -49,7 +50,7 @@ def test_tickstory_ingest_resample_and_duckdb_roundtrip(tmp_path: Path) -> None:
     )
 
     assert reports["1m"].passed is True
-    assert reports["1m"].total_rows == 4  # duplicate 00:01:00 deduplicated
+    assert reports["1m"].total_rows == 5  # duplicate 00:01:00 deduplicated
     assert reports["5m"].passed is True
     assert reports["5m"].total_rows == 2
 

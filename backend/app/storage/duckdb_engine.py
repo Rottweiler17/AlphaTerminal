@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
 import duckdb
 
 from backend.app.domain.market_data import DatasetSummary, OHLCVBar, Timeframe
+
+_SAFE_SYMBOL = re.compile(r"^[A-Z0-9_]{1,32}$")
 
 
 def _to_utc(dt: datetime | None) -> datetime | None:
@@ -21,6 +24,9 @@ class DuckDBMarketEngine:
         self.parquet_root = parquet_root
 
     def _glob_for(self, symbol: str, timeframe: str) -> str | None:
+        # The path is interpolated into SQL: accept only plain symbol names.
+        if not _SAFE_SYMBOL.fullmatch(symbol.upper()) or timeframe not in set(Timeframe):
+            raise ValueError(f"Invalid symbol/timeframe: {symbol!r}/{timeframe!r}")
         base = self.parquet_root / f"symbol={symbol.upper()}" / f"timeframe={timeframe}"
         if not base.exists():
             return None
