@@ -65,10 +65,12 @@ def normalize_yfinance_history(
             "close": hist["Close"].astype(float).tolist(),
             "volume": hist["Volume"].fillna(0.0).astype(float).tolist(),
             "source": [f"yfinance:{spec.yfinance_symbol}"] * len(hist),
+            "spread": [None] * len(hist),
         },
         strict=False,
     ).with_columns(
         pl.col("timestamp_utc").cast(pl.Datetime("us", "UTC")),
+        pl.col("spread").cast(pl.Float64),
         pl.col("open", "high", "low", "close").fill_nan(None),
     )
 

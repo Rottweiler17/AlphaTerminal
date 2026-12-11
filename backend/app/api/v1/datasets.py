@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException
 from backend.app.core.config import settings
 from backend.app.domain.instruments import get_instrument
 from backend.app.domain.market_data import DataQualitySummary, DatasetSummary, Timeframe
-from backend.app.ingestion.tickstory_importer import ingest_tickstory_xauusd
+from backend.app.ingestion.recipes import run_recipe
 from backend.app.ingestion.yfinance_loader import sync_yfinance_symbol
 from backend.app.storage.duckdb_engine import DuckDBMarketEngine
 from backend.app.storage.parquet_store import ParquetMarketStore, ProvenanceError
@@ -30,15 +30,12 @@ def get_dataset_qa(symbol: str, timeframe: Timeframe) -> DataQualitySummary:
     return qa
 
 
-@router.post("/ingest/tickstory-xauusd", response_model=dict[str, DataQualitySummary])
-def run_tickstory_xauusd_ingest() -> dict[str, DataQualitySummary]:
+@router.post("/ingest/{symbol}", response_model=dict[str, DataQualitySummary])
+def run_ingestion_recipe(symbol: str) -> dict[str, DataQualitySummary]:
+    """Rebuild a symbol's datasets from its declared source recipe."""
     store = ParquetMarketStore(settings.parquet_root)
     try:
-        return ingest_tickstory_xauusd(
-            csv_paths=[settings.legacy_xauusd_2018_2020, settings.legacy_xauusd_2021_2025],
-            store=store,
-            symbol="XAUUSD",
-        )
+        return run_recipe(symbol, store, settings)
     except ProvenanceError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except FileNotFoundError as exc:

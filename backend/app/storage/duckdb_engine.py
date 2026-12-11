@@ -105,9 +105,10 @@ class DuckDBMarketEngine:
         try:
             rows = con.execute(
                 f"""
-                SELECT symbol, timeframe, timestamp_utc, open, high, low, close, volume, source
+                SELECT symbol, timeframe, timestamp_utc, open, high, low, close, volume, source,
+                       spread
                 FROM (
-                    SELECT * FROM read_parquet('{glob_path}')
+                    SELECT * FROM read_parquet('{glob_path}', union_by_name = true)
                     WHERE {where_sql}
                     ORDER BY timestamp_utc DESC
                     LIMIT ?
@@ -130,6 +131,7 @@ class DuckDBMarketEngine:
                 close=float(r[6]),
                 volume=float(r[7]),
                 source=str(r[8]),
+                spread=None if r[9] is None else float(r[9]),
             )
             for r in rows
         ]

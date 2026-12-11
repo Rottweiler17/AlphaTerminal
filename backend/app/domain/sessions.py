@@ -50,7 +50,15 @@ OHLCV_COLUMNS = [
     "close",
     "volume",
     "source",
+    "spread",
 ]
+
+
+def ensure_spread_column(df: pl.DataFrame) -> pl.DataFrame:
+    """Add a null ``spread`` (price units) column for sources that carry no spread."""
+    if "spread" in df.columns:
+        return df.with_columns(pl.col("spread").cast(pl.Float64))
+    return df.with_columns(pl.lit(None, dtype=pl.Float64).alias("spread"))
 
 
 def hhmm_to_minutes(value: str) -> int:
@@ -69,11 +77,28 @@ class SessionWindow(BaseModel):
     end: str = Field(description="Local HH:MM, 24:00 allowed")
 
 
+class SessionEra(BaseModel):
+    """Historical session schedule in force for local dates before ``until``."""
+
+    until: date
+    windows: list[SessionWindow]
+    note: str = ""
+
+
 class SessionCalendar(BaseModel):
     timezone: str = "UTC"
     trading_day_end_local: str = "00:00"
     bar_anchor_local: str = "00:00"
     windows: list[SessionWindow] = Field(default_factory=list)
+    history: list[SessionEra] = Field(
+        default_factory=list, description="Older schedules (e.g. broker session changes)"
+    )
+
+    def windows_on(self, local_day: date) -> list[SessionWindow]:
+        for era in sorted(self.history, key=lambda e: e.until):
+            if local_day < era.until:
+                return era.windows
+        return self.windows
 
 
 def overnight_week(open_local: str, close_local: str) -> list[SessionWindow]:
@@ -84,6 +109,11 @@ def overnight_week(open_local: str, close_local: str) -> list[SessionWindow]:
         windows.append(SessionWindow(weekday=day, start=open_local, end="24:00"))
     windows.append(SessionWindow(weekday=4, start="00:00", end=close_local))
     return windows
+
+
+def all_week() -> list[SessionWindow]:
+    """24/7 markets (crypto)."""
+    return [SessionWindow(weekday=d, start="00:00", end="24:00") for d in range(7)]
 
 
 def weekday_session(start_local: str, end_local: str) -> list[SessionWindow]:
@@ -125,7 +155,7 @@ def resample_ohlcv(
     calendar: SessionCalendar | None = None,
 ) -> pl.DataFrame:
     """Aggregate M1 OHLCV into ``timeframe`` bars using session-aware buckets."""
-    ordered = df_1m.sort("timestamp_utc")
+    ordered = ensure_spread_column(df_1m).sort("timestamp_utc")
     if timeframe == Timeframe.M1:
         return ordered
     cal = calendar or SessionCalendar()
@@ -140,6 +170,7 @@ def resample_ohlcv(
             pl.col("close").last(),
             pl.col("volume").sum(),
             pl.col("source").first(),
+            pl.col("spread").mean(),  # nulls (unknown spread) are ignored
         )
         .with_columns(
             pl.col("_bucket").alias("timestamp_utc"),
@@ -189,17 +220,16 @@ def expected_trading_minutes(
     tz = ZoneInfo(calendar.timezone)
     start = start_utc.astimezone(tz).replace(tzinfo=None)
     end = end_utc.astimezone(tz).replace(tzinfo=None)
-    by_weekday: dict[int, list[tuple[int, int]]] = {}
-    for w in calendar.windows:
-        by_weekday.setdefault(w.weekday, []).append(
-            (hhmm_to_minutes(w.start), hhmm_to_minutes(w.end))
-        )
-
     total = 0.0
     day = start.date()
     while day <= end.date():
         midnight = datetime(day.year, day.month, day.day)
-        for w_start, w_end in by_weekday.get(day.weekday(), []):
+        todays = [
+            (hhmm_to_minutes(w.start), hhmm_to_minutes(w.end))
+            for w in calendar.windows_on(day)
+            if w.weekday == day.weekday()
+        ]
+        for w_start, w_end in todays:
             lo = max(start, midnight + timedelta(minutes=w_start))
             hi = min(end, midnight + timedelta(minutes=w_end))
             if hi > lo:

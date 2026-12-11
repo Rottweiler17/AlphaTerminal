@@ -9,7 +9,12 @@ import polars as pl
 
 from backend.app.domain.instruments import get_instrument
 from backend.app.domain.market_data import DataQualitySummary, Timeframe
-from backend.app.domain.sessions import OHLCV_COLUMNS, SessionCalendar, resample_ohlcv
+from backend.app.domain.sessions import (
+    OHLCV_COLUMNS,
+    SessionCalendar,
+    ensure_spread_column,
+    resample_ohlcv,
+)
 from backend.app.quality.ohlcv import validate_ohlcv
 
 logger = logging.getLogger(__name__)
@@ -45,7 +50,7 @@ class ParquetMarketStore:
         if not files:
             return None
         return (
-            pl.read_parquet([str(f) for f in files], hive_partitioning=False)
+            ensure_spread_column(pl.read_parquet([str(f) for f in files], hive_partitioning=False))
             .select(OHLCV_COLUMNS)
             .sort("timestamp_utc")
         )
@@ -71,7 +76,7 @@ class ParquetMarketStore:
 
     def merge_with_existing(self, df: pl.DataFrame, symbol: str, timeframe: str) -> pl.DataFrame:
         """Upsert ``df`` into the stored history (incoming rows win on timestamp overlap)."""
-        incoming = df.select(OHLCV_COLUMNS)
+        incoming = ensure_spread_column(df).select(OHLCV_COLUMNS)
         self.check_provenance(symbol, timeframe, set(incoming["source"].unique().to_list()))
         existing = self.read_partition(symbol, timeframe)
         if existing is None:
@@ -115,7 +120,9 @@ class ParquetMarketStore:
             return []
 
         ordered = (
-            df.unique(subset=["timestamp_utc"], keep="last")
+            ensure_spread_column(df)
+            .select(OHLCV_COLUMNS)
+            .unique(subset=["timestamp_utc"], keep="last")
             .sort("timestamp_utc")
             .with_columns(pl.col("timestamp_utc").dt.year().alias("year"))
         )
@@ -153,6 +160,20 @@ class ParquetMarketStore:
         if had_previous:
             shutil.rmtree(backup_base, ignore_errors=True)
         return written
+
+    def delete_dataset(self, symbol: str, timeframe: str) -> bool:
+        """Explicitly remove a dataset (e.g. to switch its source). Returns True if removed."""
+        target = self.partition_dir(symbol, timeframe)
+        if not target.exists():
+            return False
+        logger.warning(
+            "Deleting dataset %s/%s (sources=%s)",
+            symbol,
+            timeframe,
+            sorted(self.existing_sources(symbol, timeframe)),
+        )
+        shutil.rmtree(target)
+        return True
 
     def read_qa_manifest(self, symbol: str, timeframe: str) -> DataQualitySummary | None:
         path = self.partition_dir(symbol, timeframe) / QA_MANIFEST

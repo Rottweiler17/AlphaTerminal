@@ -278,8 +278,8 @@ The Phase 0 review found that several plan features have no adequate data source
 | Delta / CVD / absorption on `XAUUSD` | Tickstory M1 is a single price series with tick volume, so delta can only be **estimated** from bars. | Label as `*_proxy` features; real delta needs tick bid/ask data. |
 | Spread-aware costs | No historical bid/ask; spread comes from a static `typical_spread_ticks`. | Tickstory bid+ask export or broker tick history; until then, apply stress multipliers in backtests. |
 | `DXY` volume | Always 0 (index). | Use price-only features. |
-| `US10Y` | Not in the instrument registry yet. | Add (`^TNX`) with its own calendar. |
-| Lot sizes (`NIFTY` 75, `FINNIFTY` 65) | Single fixed values; NSE revises them periodically. | Verify against the current NSE circular and store them with effective dates for backtests. |
+| `US10Y` | Added (`^TNX`, 08:20–15:05 NY, no volume). | Done. |
+| NSE lot sizes | Now stored with effective dates (`lot_size_on()`): NIFTY 75→65, BANKNIFTY →30, FINNIFTY 65→60 from 2025-12-30 (NSE circular, Oct 2025). Lookups before verified history raise an error. | Extend the history back before Nov 2024 if NSE backtests need it. |
 
 **Data conventions now enforced** (see `backend/app/domain/sessions.py`):
 - Intraday bars are labelled at their UTC open time, aligned to each instrument's session anchor (17:00 NY for gold/NQ/DXY, 09:15 IST for NSE).
@@ -288,3 +288,14 @@ The Phase 0 review found that several plan features have no adequate data source
 - Every dataset stores a `_qa.json` report: gaps inside expected trading hours, coverage %, and price spikes. Phase 1+ features and backtests must exclude windows that span a reported gap. Known hole: XAUUSD **2020-12-16 16:12 → 2021-01-03 23:00 UTC** (missing from the source CSVs).
 - Exchange holidays are not modelled yet, so holiday closures show up as gaps.
 - Datasets are single-source: mixing sources (e.g. yfinance `GC=F` into Tickstory `XAUUSD`) is refused.
+
+### Dataset sources (as of 2026-12-11)
+
+| Symbol | Source | M1 coverage | Notes |
+| :--- | :--- | :--- | :--- |
+| `XAUUSD` | MT5 broker export (2021-06-28 →) + Tickstory backfill (2018 → 2021-06-28) | 2018-01 → 2026-12 | Splice validated: 1.58M overlap bars, median diff 0.9bp. Hole 2020-12-16 → 2021-01-03 remains. |
+| `NAS100` | MT5 `USTEC` CFD | 2021-06-28 → 2026-12 | Cash-index CFD, not NQ futures. Broker session changed in 2023 (modelled as calendar eras). |
+| `EURUSD`, `GBPUSD`, `BTCUSD` | MT5 exports | 2020/2021 → 2026-12 (GBPUSD ends 2025-12-31) | SMT / correlation context. EURUSD has bad ticks at the 2020 midnight rollover (flagged as spikes). |
+| NSE indices, `DXY`, `VIX`, `US10Y` | yfinance (15m/1h/1d) | intraday: rolling 60d/730d, accumulating | |
+
+MT5 exports are UTC (verified against Tickstory). Their `<SPREAD>` column is stored as `spread` in price units, but 0 means "not recorded" and coverage is patchy by year, so it can calibrate a cost model but cannot replace one.

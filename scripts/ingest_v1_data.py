@@ -1,46 +1,43 @@
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from backend.app.core.config import settings
-from backend.app.domain.market_data import DataQualitySummary, Timeframe
-from backend.app.ingestion.tickstory_importer import ingest_tickstory_xauusd
-from backend.app.ingestion.yfinance_loader import sync_yfinance_symbol
-from backend.app.storage.parquet_store import ParquetMarketStore
+from backend.app.core.config import settings  # noqa: E402
+from backend.app.core.logging import configure_logging  # noqa: E402
+from backend.app.domain.market_data import DataQualitySummary  # noqa: E402
+from backend.app.ingestion.recipes import RECIPES, run_recipe  # noqa: E402
+from backend.app.storage.parquet_store import ParquetMarketStore  # noqa: E402
 
 
 def _fmt(qa: DataQualitySummary) -> str:
     return (
-        f"{qa.total_rows:,} rows | passed={qa.passed} | coverage={qa.coverage_pct}% | "
+        f"{qa.total_rows:,} rows | coverage={qa.coverage_pct}% | "
         f"gaps={qa.gap_count} ({qa.missing_bars:,} bars) | spikes={qa.spike_count} | "
         f"dropped={qa.dropped_rows}"
     )
 
 
-def main() -> None:
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Rebuild AlphaTerminal datasets from recipes")
+    parser.add_argument("symbols", nargs="*", help=f"Default: all of {list(RECIPES)}")
+    args = parser.parse_args()
+    configure_logging("INFO")
     store = ParquetMarketStore(settings.parquet_root)
-
-    print("1) Ingesting XAUUSD Tickstory 2018-2025 CSVs -> Parquet (M1..D1)...")
-    reports = ingest_tickstory_xauusd(
-        csv_paths=[settings.legacy_xauusd_2018_2020, settings.legacy_xauusd_2021_2025],
-        store=store,
-        symbol="XAUUSD",
-    )
-    for tf, rep in reports.items():
-        print(f"   XAUUSD {tf}: {_fmt(rep)}")
-
-    print("2) Syncing NAS100, NIFTY, BANKNIFTY, FINNIFTY, DXY, VIX via yfinance (15m, 1h & 1d)...")
-    for sym in ["NAS100", "NIFTY", "BANKNIFTY", "FINNIFTY", "DXY", "VIX"]:
-        for tf in [Timeframe.M15, Timeframe.H1, Timeframe.D1]:
-            try:
-                qa = sync_yfinance_symbol(sym, tf, store)
-                print(f"   {sym} {tf.value}: {_fmt(qa)}")
-            except Exception as exc:
-                print(f"   [WARN] {sym} {tf.value}: {exc}")
+    failures = 0
+    for symbol in args.symbols or list(RECIPES):
+        print(f"== {symbol} ({RECIPES[symbol.upper()].kind})")
+        try:
+            for tf, qa in run_recipe(symbol, store, settings).items():
+                print(f"   {tf:>3}: {_fmt(qa)}")
+        except Exception as exc:  # report and continue with the next symbol
+            failures += 1
+            print(f"   [FAIL] {exc}")
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -25,6 +25,7 @@ class OHLCVBar(BaseModel):
     close: float
     volume: float
     source: str
+    spread: float | None = None
 
 
 class DatasetSummary(BaseModel):

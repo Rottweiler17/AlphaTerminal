@@ -31,15 +31,20 @@ class Settings(BaseSettings):
     parquet_root: Path = Path("D:/Trading/AlphaTerminal/data/parquet")
     models_root: Path = Path("D:/Trading/AlphaTerminal/data/models")
 
-    legacy_xauusd_2018_2020: Path = Path(
+    # Note: the file named "..._2018_2025.csv" actually covers 2018-01 to 2020-12-16.
+    tickstory_xauusd_part1: Path = Path(
         "D:/Trading/Orderflow Bot/XAUUSD_M1_TICKSTORY_2018_2025.csv"
     )
-    legacy_xauusd_2021_2025: Path = Path(
+    tickstory_xauusd_part2: Path = Path(
         "D:/Trading/Orderflow Bot/XAUUSD_M1_TICKSTORY_2021_2025.csv"
     )
-    legacy_correlations_dir: Path = Path(
-        "D:/Trading/forex_hedge_algo/correlation_output"
-    )
+    # Directory holding MT5 "Export bars" files named <MT5SYMBOL>_M1_*.csv
+    mt5_csv_dir: Path = Path("D:/Trading/AlphaTerminal/data")
+    legacy_correlations_dir: Path = Path("D:/Trading/forex_hedge_algo/correlation_output")
+
+    @property
+    def tickstory_xauusd_csvs(self) -> list[Path]:
+        return [self.tickstory_xauusd_part1, self.tickstory_xauusd_part2]
 
     @property
     def database_url(self) -> str:
