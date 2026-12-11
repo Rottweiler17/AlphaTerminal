@@ -15,3 +15,4 @@ frontend/tsconfig.tsbuildinfo
 *.tsbuildinfo
 data/*.csv
 data/features/
+data/backtests/

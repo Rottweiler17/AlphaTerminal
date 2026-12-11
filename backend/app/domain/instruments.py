@@ -52,7 +52,7 @@ class InstrumentSpec(BaseModel):
     yfinance_symbol: str | None = None
     supports_option_chain: bool = False
     typical_spread_ticks: float = 1.0
-    commission_per_lot: float = 0.0
+    commission_per_lot: float = 0.0  # per lot, round turn, quote currency
     tags: list[str] = Field(default_factory=list)
     calendar: SessionCalendar = Field(default_factory=SessionCalendar)
     mt5_symbol: str | None = None
@@ -168,7 +168,7 @@ V1_INSTRUMENTS: dict[str, InstrumentSpec] = {
         yfinance_symbol=None,
         supports_option_chain=False,
         typical_spread_ticks=4.0,
-        commission_per_lot=4.5,
+        commission_per_lot=0.0,
         tags=["primary", "us_index", "ny_open", "mt5_2021_present"],
         calendar=_USTEC,
         mt5_symbol="USTEC",

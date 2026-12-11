@@ -316,3 +316,19 @@ Feature set `fs1.0` (`backend/app/features/`), stored at `data/features/symbol=/
 | `data_ok` | False within 48 bars after an unexpected data gap |
 
 Zero lookahead is verified by prefix-invariance tests: features computed on truncated history match the full-history values exactly.
+
+### Phase 2 status (2026-12-11): built — baseline results
+
+The event-driven simulator (`backend/app/backtest/`) resolves fills on the M1 path with bid/ask (bars are bid), a stop-first rule when stop and target fall in the same bar, gap-through stop fills at the open, stop slippage (0.05 ATR), and round-turn commission. Strategies (`backend/app/strategies/zoo.py`): `sweep_fvg`, `sweep_fvg_htf`, `vwap_reversion`, `session_breakout`, `smt_sweep`. Run: `uv run python scripts/run_backtests.py`.
+
+**Baseline finding (default params, no optimisation, 2018/2020/2021 → 2026):** every rule is net-negative after costs. Zero-cost expectancy is small but positive for trend-aligned setups:
+
+| Setup | Net E (R) | Zero-cost E (R) |
+| :--- | ---: | ---: |
+| XAUUSD 15m `sweep_fvg_htf` | −0.011 | +0.064 |
+| XAUUSD 5m `session_breakout` | −0.015 | +0.059 |
+| NAS100 5m `session_breakout` | −0.010 | +0.058 |
+| GBPUSD 5m `sweep_fvg_htf` | −0.105 | +0.065 |
+| `vwap_reversion` (all markets) | −0.11 to −0.41 | ≈ 0 |
+
+Implications: (1) on 5m, friction (0.04–0.2R) exceeds the raw edge; (2) the rules are useful as *candidate generators* for Phase 3 meta-labeling, which has to select a higher-quality subset; (3) prefer setups where friction is a small share of risk (wider structural stops, higher timeframes). We deliberately did **not** tune parameters on the full history, to avoid in-sample overfitting.
