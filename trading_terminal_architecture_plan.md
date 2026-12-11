@@ -332,3 +332,24 @@ The event-driven simulator (`backend/app/backtest/`) resolves fills on the M1 pa
 | `vwap_reversion` (all markets) | −0.11 to −0.41 | ≈ 0 |
 
 Implications: (1) on 5m, friction (0.04–0.2R) exceeds the raw edge; (2) the rules are useful as *candidate generators* for Phase 3 meta-labeling, which has to select a higher-quality subset; (3) prefer setups where friction is a small share of risk (wider structural stops, higher timeframes). We deliberately did **not** tune parameters on the full history, to avoid in-sample overfitting.
+
+### Phase 3 status (2026-12-11): built — no model passes validation yet
+
+Pipeline (`backend/app/ml/`, run `scripts/run_meta_labeling.py`):
+- Every zoo candidate is simulated independently with full costs (triple-barrier label: stop/target/time).
+- 60–63 scale-free features at the signal bar, plus signal geometry (risk in ATR, R:R, cost share), time of day and setup.
+- Expanding purged walk-forward (6-month test blocks, ≥24-month training, purge on label exit + 1-day embargo), isotonic calibration on the last purged 25% of each training window.
+- EV decision rule with no threshold tuning; LightGBM vs logistic-regression baseline; TreeSHAP attribution; Deflated Sharpe with 35 trials.
+- Power check: on synthetic data the pipeline finds a planted edge (AUC > 0.65) and stays at AUC ≈ 0.5 on noise, so the negative results below are genuine.
+
+| Job | OOS AUC (LR / LGBM) | OOS base E | LGBM selected, 1-position | DSR |
+| :--- | :--- | ---: | :--- | ---: |
+| XAUUSD 5m | 0.521 / 0.525 | −0.125R | 200 trades, +0.112R (+22R) | 0.24 |
+| XAUUSD 15m | 0.517 / 0.503 | −0.083R | 410 trades, −0.099R | 0.00 |
+| NAS100 5m | 0.553 / 0.540 | −0.061R | 882 trades, −0.019R | 0.01 |
+| EURUSD 5m | 0.523 / 0.524 | −0.285R | 57 trades, −0.101R | 0.03 |
+| GBPUSD 5m | 0.524 / 0.510 | −0.292R | 46 trades, −0.402R | 0.00 |
+
+**Promotion gate** (stored in each model's `meta.json`): validated only if DSR ≥ 0.95, AUC ≥ 0.55 and sequential OOS expectancy > 0. Every model is currently **RESEARCH ONLY**. Phase 4 must not show an approval grade from an unvalidated model.
+
+Research directions with a genuine prior (not yet tried, to avoid data-mining): structural stops on H1/H4 so friction is a smaller share of risk; limit entries at FVG/OB levels instead of market orders; volatility forecasting (well documented, predictable) for sizing and stop placement rather than direction; regime-conditional strategy selection. Every new variant counts toward the DSR trial total.
