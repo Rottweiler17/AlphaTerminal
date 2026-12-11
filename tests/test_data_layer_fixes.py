@@ -295,3 +295,24 @@ def test_api_rejects_unknown_symbol_and_allows_frontend_origin() -> None:
 
     res = client.get("/api/v1/health", headers={"Origin": "http://localhost:3010"})
     assert res.headers.get("access-control-allow-origin") == "http://localhost:3010"
+
+
+def test_features_endpoint_column_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.app.core.config import settings
+    from backend.app.features.pipeline import FeatureStore
+
+    df = _bars(
+        [datetime(2024, 1, 8, tzinfo=UTC) + timedelta(minutes=15 * i) for i in range(5)], tf="15m"
+    ).with_columns(vwap=pl.lit(1.0), data_ok=pl.lit(True))
+    FeatureStore(tmp_path).write(df, "XAUUSD", "15m")
+    monkeypatch.setattr(settings, "features_root", tmp_path)
+    client = TestClient(app)
+    res = client.get("/api/v1/features/XAUUSD/15m", params={"limit": 2, "columns": "vwap,vwap"})
+    assert res.status_code == 200
+    assert res.json() == [
+        {"timestamp_utc": "2024-01-08T00:45:00+00:00", "vwap": 1.0},
+        {"timestamp_utc": "2024-01-08T01:00:00+00:00", "vwap": 1.0},
+    ]
+    assert client.get("/api/v1/features/XAUUSD/15m", params={"columns": "nope"}).status_code == 422

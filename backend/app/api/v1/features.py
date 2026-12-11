@@ -57,7 +57,7 @@ def get_features(
         unknown = [c for c in wanted if c not in df.columns]
         if unknown:
             raise HTTPException(status_code=422, detail=f"Unknown columns: {unknown}")
-        df = df.select(dict.fromkeys(wanted))
+        df = df.select(list(dict.fromkeys(wanted)))
     return [{k: _clean(v) for k, v in row.items()} for row in df.tail(limit).iter_rows(named=True)]
 
 

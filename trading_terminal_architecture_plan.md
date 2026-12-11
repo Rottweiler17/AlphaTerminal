@@ -365,3 +365,9 @@ Research directions with a genuine prior (not yet tried, to avoid data-mining): 
 6. **Model votes:** analogs plus the LightGBM meta model, labelled with its promotion status. A note warns that its replay vote is in-sample.
 7. **Sizing:** quarter-Kelly capped at max risk %, converted to units and lots; negative Kelly gives zero size.
 8. **Grade and verdict:** BLOCKED / WAIT / RESEARCH_ONLY / APPROVED. APPROVED requires a model that passed the promotion gate, so no market can be approved today.
+
+### Phase 5 status (2026-12-11): built (v0.5)
+
+Next.js views: **/terminal** (market list; Lightweight Charts with VWAP, PDH/PDL and session levels, BOS/CHoCH and sweep markers with toggles, candidate entry/stop/target lines; pre-trade panel with verdict, checklist, LONG/SHORT/WAIT reasons, analogs, Monte Carlo, model votes and sizing; click any bar to replay the gate), **/backtest** (zoo baseline with zero-cost comparison), **/models** (walk-forward metrics, calibration, SHAP, folds, promotion status), **/data** (datasets and QA gap reports). Verified in headless Edge: all views render, click-to-replay works, browser console has no errors.
+
+Not yet built: /journal, WebSocket live updates, FVG zone primitives on the chart, Monte Carlo fan chart.
