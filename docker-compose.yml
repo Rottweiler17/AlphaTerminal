@@ -1,0 +1,21 @@
+services:
+  timescaledb:
+    image: timescale/timescaledb:2.20.3-pg16
+    container_name: alphaterminal_timescaledb
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-alphaterminal}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-alphaterminal_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-alphaterminal}
+    ports:
+      - "${POSTGRES_PORT:-5434}:5432"
+    volumes:
+      - alphaterminal_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-alphaterminal} -d ${POSTGRES_DB:-alphaterminal}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  alphaterminal_pgdata:
